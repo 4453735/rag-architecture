@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG over technical documentation: solution architecture</title>
+<style>
+  :root {
+    --text: #1f2328; --muted: #59636e; --line: #c9d1d9; --bg: #ffffff; --card: #f6f8fa;
+    --gray-bg:#f1efe8; --gray-bd:#8c8a82; --gray-tx:#444441;
+    --teal-bg:#e1f5ee; --teal-bd:#1d9e75; --teal-tx:#085041;
+    --purple-bg:#eeedfe; --purple-bd:#7f77dd; --purple-tx:#3c3489;
+    --green-bg:#eaf3de; --green-bd:#639922; --green-tx:#27500a;
+    --amber-bg:#faeeda; --amber-bd:#ba7517; --amber-tx:#633806;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 20px 64px; background: var(--bg); color: var(--text);
+         font: 15px/1.55 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .page { max-width: 940px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 6px; font-weight: 600; }
+  h2 { font-size: 21px; margin: 48px 0 6px; font-weight: 600; }
+  h3 { font-size: 15px; margin: 0 0 6px; font-weight: 600; }
+  p.lead { color: var(--muted); margin: 0 0 18px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px 22px; padding: 14px 16px; border: 1px solid var(--line);
+            border-radius: 10px; background: var(--card); position: sticky; top: 8px; z-index: 5; }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+  .sw { width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid; display: inline-block; }
+  .sw.gray { background: var(--gray-bg); border-color: var(--gray-bd); }
+  .sw.teal { background: var(--teal-bg); border-color: var(--teal-bd); }
+  .sw.purple { background: var(--purple-bg); border-color: var(--purple-bd); }
+  .sw.green { background: var(--green-bg); border-color: var(--green-bd); }
+  .sw.amber { background: var(--amber-bg); border-color: var(--amber-bd); }
+  .box { border: 1.5px solid; border-radius: 10px; padding: 12px 16px; }
+  .box h3 { margin-bottom: 4px; }
+  .box ul { margin: 4px 0 0; padding-left: 18px; }
+  .box li { margin: 2px 0; }
+  .box .stack { margin-top: 8px; font-size: 12.5px; opacity: .85; }
+  .gray { background: var(--gray-bg); border-color: var(--gray-bd); color: var(--gray-tx); }
+  .teal { background: var(--teal-bg); border-color: var(--teal-bd); color: var(--teal-tx); }
+  .purple { background: var(--purple-bg); border-color: var(--purple-bd); color: var(--purple-tx); }
+  .green { background: var(--green-bg); border-color: var(--green-bd); color: var(--green-tx); }
+  .amber { background: var(--amber-bg); border-color: var(--amber-bd); color: var(--amber-tx); }
+  .flow { display: flex; flex-direction: column; gap: 0; margin-top: 16px; }
+  .arrow { text-align: center; color: var(--muted); font-size: 18px; line-height: 22px; height: 22px; }
+  .cols { display: grid; gap: 14px; }
+  .cols.c2 { grid-template-columns: 1fr 1fr; }
+  .cols.c3 { grid-template-columns: repeat(3, 1fr); }
+  .cols.c4 { grid-template-columns: repeat(4, 1fr); }
+  @media (max-width: 760px) { .cols.c2, .cols.c3, .cols.c4 { grid-template-columns: 1fr; } }
+  .group { border: 1.5px dashed var(--line); border-radius: 12px; padding: 12px; }
+  .group > .gtitle { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+  code { font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 4px; }
+  pre { margin: 8px 0 0; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 8px;
+        font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; color: var(--text); }
+  .note { margin-top: 14px; padding: 10px 14px; border-left: 4px solid var(--teal-bd); background: var(--card); border-radius: 0 8px 8px 0; font-size: 14px; }
+  .tag { display:inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; margin-left: 6px; vertical-align: 1px; font-weight: 500; }
+  @media print { .legend { position: static; } body { padding: 0; } }
+  .lang { text-align: right; font-size: 13px; margin: 0 0 8px; color: var(--muted); }
+  .lang a { color: #0969da; }
+</style>
+</head>
+<body>
+<div class="page">
+
+<p class="lang"><a href="index.html">Русская версия</a> · English</p>
+<h1>RAG over technical documentation: solution architecture</h1>
+<p class="lead">Answers to questions about the technical documentation of a family of four products (PRODUCT-A, PRODUCT-B, PRODUCT-C, PRODUCT-D), always naming the document and the page. Models run locally in Ollama, documents live in S3 (MinIO). Code base: OpenDocuments (an open-source project, TypeScript, Node.js 20).</p>
+
+<div class="legend" role="note" aria-label="Color legend">
+  <span><i class="sw gray"></i>Data and storage (S3, indexes, inputs)</span>
+  <span><i class="sw teal"></i>Plain code, no model</span>
+  <span><i class="sw purple"></i>Step with a language model (Ollama)</span>
+  <span><i class="sw green"></i>Result of a step, or the final outcome</span>
+  <span><i class="sw amber"></i>Failure, error</span>
+</div>
+
+<h2>Diagram 1. The path of a user question</h2>
+<p class="lead">From a question in the browser to a verified answer with a link to the document and page. Models: <code>qwen2.5:14b</code> (plan, rerank, answer) and <code>bge-m3</code> (embeddings).</p>
+
+<div class="flow">
+
+  <div class="box gray">
+    <h3>User question</h3>
+    <ul>
+      <li>Text in Russian or English, from the web UI or through the API.</li>
+      <li>If it is a reply to a clarifying question ("PRODUCT-C"), the previous question of the dialog is used.</li>
+    </ul>
+    <div class="stack">Stack: React + Vite (SPA), REST API on Hono (Node.js 20); also a TypeScript SDK and an MCP server.</div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Question intake: three plain-code steps (opendocuments-core, TypeScript)</p>
+    <div class="cols c2">
+      <div class="box teal">
+        <h3>Question language</h3>
+        <ul>
+          <li>Decided by code, not by the model.</li>
+          <li>Words are counted: Cyrillic words against ordinary English words (3 letters or more).</li>
+          <li>Acronyms and codes (SPI, DDR4, PRODUCT-A) are not counted; a tie means Russian.</li>
+          <li>The language sets the answer language and the wording of "answer not found".</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>Product glossary</h3>
+        <ul>
+          <li>"Продукт А", "A1000", "Product-A" → official name <code>PRODUCT-A</code>; the same for B, C, D.</li>
+          <li>Case, hyphens and spaces do not matter.</li>
+          <li>The name is appended to the query in brackets: "temperature Product A (PRODUCT-A)".</li>
+          <li>The same name is passed to the answer model's prompt.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="box teal" style="margin-top:14px">
+      <h3>Which products the question names</h3>
+      <ul><li>The official name or any alias is matched as a whole word; named products later act as a filter (documents of other products are dropped).</li></ul>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box purple">
+    <h3>Search plan <span class="tag">LLM</span></h3>
+    <ul>
+      <li>One <code>qwen2.5:14b</code> call, temperature 0, up to 200 tokens, JSON output.</li>
+      <li>The model writes up to 4 short keyword queries, in English and in Russian (the documents are mixed), translating terms in the electronics sense ("вывод" = pin / ball).</li>
+      <li>One query per part of a compound question; for "what is X" an extra "X overview general description"; for comparisons one query per object.</li>
+      <li>Codes (PRODUCT-A, RST_ALL) are kept as they are. The plan is cached. If the model fails, only the question itself is searched.</li>
+    </ul>
+    <div class="stack">Result: up to 5 search queries (the user's wording plus up to 4 from the plan).</div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Hybrid search: each of the up to 5 queries is searched independently and in parallel</p>
+    <div class="cols c2">
+      <div class="box purple">
+        <h3>Semantic search <span class="tag">bge-m3</span></h3>
+        <ul>
+          <li>The query vector is computed by <code>bge-m3</code> in Ollama; cached by the SHA-256 of the query text.</li>
+          <li>LanceDB: the 20 nearest chunks; a similarity threshold of 0.3 drops noise.</li>
+          <li>Finds by meaning, including across Russian and English.</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>Keyword search</h3>
+        <ul>
+          <li>SQLite FTS5, BM25 ranking, top 20.</li>
+          <li>Words are joined with OR (not AND); stop words are removed.</li>
+          <li>Codes and names (PRODUCT-A, RST_ALL) must match exactly; Russian words match by stem ("температур"*).</li>
+        </ul>
+      </div>
+    </div>
+    <div class="cols c2" style="margin-top:14px">
+      <div class="box teal">
+        <h3>Merging the two lists: RRF (k = 60)</h3>
+        <ul><li>Compares the rank in each list, not the score: semantic and keyword scores are not comparable. 30 best chunks remain per query.</li></ul>
+      </div>
+      <div class="box teal">
+        <h3>Pinning rare codes</h3>
+        <ul><li>If a code from the question (RST_ALL, DSU) occurs in the index at most 8 times, those chunks (up to 4) are placed first.</li></ul>
+      </div>
+    </div>
+    <div class="box teal" style="margin-top:14px">
+      <h3>Merging the results of all queries</h3>
+      <ul>
+        <li>First the filter by the named product, then RRF over the lists of all queries.</li>
+        <li>The user's own wording counts twice and is not outvoted by a translation or sub-query.</li>
+        <li>The 3 best chunks of each query always go further. In total up to 30 + 3×N candidates, where N is the number of queries.</li>
+      </ul>
+      <div class="stack">Stack: LanceDB (vectors), SQLite FTS5 (keywords), Ollama bge-m3 (embeddings).</div>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Product detection (plain code). A document's product comes from its file name: "PRODUCT-C PG. Vol. 3 …" → PRODUCT-C; documents with no product in the name (SDK) are treated as shared.</p>
+    <div class="cols c2">
+      <div class="box teal">
+        <h3>Product is named</h3>
+        <ul><li>Documents of other products are dropped from all lists.</li></ul>
+      </div>
+      <div class="box teal">
+        <h3>Product is not named: look at the rare codes in the question</h3>
+        <ul>
+          <li>A code (DSU, PVT, OHCI) exists for one product only → that product is chosen.</li>
+          <li>The code exists for several products → ask only among them.</li>
+          <li>The code is found nowhere (PRODUCT-Z) → no question; the answer will be "not found".</li>
+          <li>No codes, but two products in the top 5 and no shared document → ask.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="box gray" style="margin-top:14px">
+      <h3>Clarifying question to the user</h3>
+      <ul><li>"Which product do you mean: PRODUCT-C or PRODUCT-B?" The user's reply goes back to the input as a continuation of the question.</li></ul>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box purple">
+    <h3>Reranking <span class="tag">LLM</span></h3>
+    <ul>
+      <li>Each candidate is condensed to a 240-character snippet: the document name, the table header and the lines with words from the question.</li>
+      <li>One <code>qwen2.5:14b</code> call sees all snippets and returns JSON <code>{"relevant": [numbers]}</code>: at most the 6 most relevant chunks.</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Building the answer context (plain code)</p>
+    <div class="cols c2">
+      <div class="box teal">
+        <h3>Neighbouring table parts</h3>
+        <ul><li>Long tables are cut into parts. Next to a chosen part, its neighbouring parts of the same table on the same page are added (context limit about 7000 characters).</li></ul>
+      </div>
+      <div class="box teal">
+        <h3>Gathering rows for lists and addresses</h3>
+        <ul><li>If the question asks to list values or address regions: all chunks that contain a rare word of the question are taken, and from them all matching table rows (up to 60) together with the table header and the page. 3 regular chunks are added.</li></ul>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box purple">
+    <h3>Answer with quotes <span class="tag">LLM</span></h3>
+    <ul>
+      <li><code>qwen2.5:14b</code>, JSON format, 8192-token context. Output: <code>{answer, evidence: [{chunk, quote}]}</code>.</li>
+      <li>Prompt rules: answer only from the chunks, no outside knowledge; no direct answer → null; every claim with a verbatim quote; the answer language is set by code; for lists, all values.</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Answer verification (plain code, no model): an answer is shown only after these checks</p>
+    <div class="cols c3">
+      <div class="box teal">
+        <h3>1. Quotes</h3>
+        <ul><li>The quote is verbatim in the cited chunk (tolerances: "…", an extra word, at least 85% match; numbers must match). The chunk number is corrected from the quote text.</li></ul>
+      </div>
+      <div class="box teal">
+        <h3>2. Numbers and codes</h3>
+        <ul><li>Every number, address (0x4000_0000) and answer code stands in the line the quote came from. Numbers inside codes (PKG-1521) do not count.</li></ul>
+      </div>
+      <div class="box teal">
+        <h3>3. Language and retry</h3>
+        <ul><li>The answer language equals the question language. On failure, one retry with a hint about which lines are not confirmed.</li></ul>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="cols c3">
+    <div class="box green">
+      <h3>Answer</h3>
+      <ul><li>Document and page come from the verified quotes. Only verified answers are cached.</li></ul>
+    </div>
+    <div class="box gray">
+      <h3>"Answer not found in the documents"</h3>
+      <ul><li>No confirmation in the documents. For comparisons: "no direct comparison of X and Y".</li></ul>
+    </div>
+    <div class="box amber">
+      <h3>Service failure</h3>
+      <ul><li>The model did not answer in time. Never shown as "not found".</li></ul>
+    </div>
+  </div>
+</div>
+
+<h2>Diagram 2. File parsing and chunking: how the system understands the product</h2>
+<p class="lead">Documents are processed once, and again only when they change. First a normalizer (Python) brings every format to one, then the <code>parser-normalized</code> plugin (TypeScript) cuts them into chunks and gives each chunk the document name and the page.</p>
+
+<div class="flow">
+
+  <div class="box gray">
+    <h3>S3 (MinIO): the <code>raw/</code> folder with source files</h3>
+    <ul>
+      <li>Formats: <code>.pdf</code>, <code>.docx</code>, <code>.doc</code>, <code>.xlsx</code>, <code>.xls</code>, <code>.md</code>.</li>
+      <li>The file name matters: it carries the product name ("PRODUCT-C PG. Vol. 3. Interrupts v.0.76.pdf").</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box teal">
+    <h3>Normalizer: what to do with a file</h3>
+    <ul>
+      <li>Compares the file's ETag in S3 with the one stored in its <code>.ndoc</code>, and the schema version: unchanged file → skipped.</li>
+      <li>Files that are no longer in <code>raw/</code> are removed from <code>normalized/</code> too.</li>
+      <li>Run manually: <code>scripts/sync-documents.sh</code> (Python, a separate process, not a service).</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Conversion by format</p>
+    <div class="cols c4">
+      <div class="box teal">
+        <h3>PDF</h3>
+        <ul>
+          <li>Docling: headings, text, tables.</li>
+          <li>Page = the physical PDF page.</li>
+          <li>A table → Markdown, caption, row and column count.</li>
+          <li>Page headers and footers are dropped.</li>
+          <li>OCR is off by default.</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>DOC, DOCX</h3>
+        <ul>
+          <li>Headless LibreOffice → PDF (isolated profile, up to 300 s).</li>
+          <li>Then like PDF, through Docling.</li>
+          <li>Pages are the pages of the resulting PDF.</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>XLSX, XLS</h3>
+        <ul>
+          <li>openpyxl / xlrd: a sheet = a "page" ("Sheet: name").</li>
+          <li>Empty rows are removed; the first row is the header.</li>
+          <li>Blocks of 60 rows, header repeated.</li>
+          <li>Matrix sheets (bump, ball map, pin map) are skipped.</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>MD</h3>
+        <ul>
+          <li>Split by # and ## headings: a "page" = "Section: name".</li>
+          <li>A section over 4000 characters is cut at blank lines.</li>
+          <li>Lines with "|" are gathered into tables.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box teal">
+    <h3>One format: <code>.ndoc</code> (JSON)</h3>
+    <ul>
+      <li><code>schema_version</code>, <code>title</code> (file name), <code>source</code> (S3 key, ETag, format), <code>status</code>.</li>
+      <li><code>pages</code> → each has <code>page</code> (number), <code>label</code> ("p. 12", "Sheet: Pins"), <code>blocks</code>: <code>heading</code> (level), <code>text</code>, <code>table</code> (Markdown and caption).</li>
+      <li>Statuses: <code>ok</code>; <code>needs_ocr</code> — a PDF/DOC/DOCX with no text (a scan); <code>empty</code>. Such documents are not indexed: the system has no OCR yet.</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box gray">
+    <h3>S3 (MinIO): the <code>normalized/</code> folder — same paths, <code>.ndoc</code> appended to the name</h3>
+    <ul>
+      <li>The S3 connector picks the files up; the document version is the ETag: a changed file → only that file is re-indexed.</li>
+      <li>For <code>.ndoc</code> the <code>parser-normalized</code> plugin is chosen.</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">The parser-normalized plugin (TypeScript): page by page, block by block. The heading stack is kept across pages.</p>
+    <div class="cols c3">
+      <div class="box teal">
+        <h3>Heading</h3>
+        <ul>
+          <li>Closes the accumulated text into a chunk.</li>
+          <li>Updates the section breadcrumbs by level (chapter &gt; section).</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>Table</h3>
+        <ul>
+          <li>Always a separate chunk of type table, never mixed with text.</li>
+          <li>Form: "Document: … | p. N", "Table: caption", then Markdown.</li>
+          <li>Alignment padding spaces from Docling are removed.</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>Text</h3>
+        <ul>
+          <li>Version footers ("Version 2.3.1", dates) are dropped.</li>
+          <li>A line ending with ":" (a list header) starts a new chunk if more than 120 characters have accumulated.</li>
+          <li>A chunk is closed after 600 characters.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box green">
+    <h3>What every chunk gets</h3>
+    <ul>
+      <li>The page and the page label — the link in the answer is built from them.</li>
+      <li>The heading hierarchy (where in the document it belongs).</li>
+      <li><b>A context prefix</b> with the document name, and so the product: it is needed because a chunk like "Power source selection: 5 V …" does not name the product itself.</li>
+    </ul>
+    <pre>Example of a table chunk, as stored and shown to the answer model:
+  Document: PRODUCT-C PG. Vol. 3. Interrupts v.0.76.pdf | p. 44
+  Table: SPI interrupts
+  | ID | SPI ID | Source | ... |
+  |---|---|---|---|
+  | 487 | 455 | DSU | ... |
+
+Prefix (used for search only, the answer model does not see it):
+  Document: PRODUCT-C PG. Vol. 3. Interrupts v.0.76.pdf | p. 44 | Section: Interrupt map > SPI | Table: SPI interrupts</pre>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box teal">
+    <h3>Core: further splitting of oversized chunks</h3>
+    <ul>
+      <li>A table over 400 tokens is cut by rows; the header and separator repeat in every part, so rows always come with their column headings.</li>
+      <li>Text chunks are already short (up to ~600 characters) and usually are not split.</li>
+      <li>No extra model calls at indexing time: model-based context enrichment is off (saves memory on a 16 GB machine).</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box purple">
+    <h3>Embeddings <span class="tag">bge-m3</span></h3>
+    <ul><li>The vector is computed from "prefix + chunk text": so semantic search "knows" the document and the product.</li></ul>
+    <div class="stack">Stack: Ollama, the bge-m3 model.</div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="cols c2">
+    <div class="box gray">
+      <h3>LanceDB</h3>
+      <ul><li>The chunk vector and data: document, page, type (text or table), heading hierarchy, prefix.</li></ul>
+    </div>
+    <div class="box gray">
+      <h3>SQLite FTS5</h3>
+      <ul><li>Indexes "text + prefix": keyword search also finds a chunk by the product and document name.</li></ul>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>How the system understands the product.</b> The product is not stored as a separate field: it is built into the file name ("PRODUCT-C …"). The name goes into the prefix of every chunk (semantic and keyword search) and into the answer's source. At query time a document's product is derived from its name through the catalog (glossary): PRODUCT-A, PRODUCT-B, PRODUCT-C, PRODUCT-D. So for new documents the product name must be in the file name.
+  </div>
+</div>
+
+</div>
+</body>
+</html>

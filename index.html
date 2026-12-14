@@ -55,10 +55,14 @@
   .note { margin-top: 14px; padding: 10px 14px; border-left: 4px solid var(--teal-bd); background: var(--card); border-radius: 0 8px 8px 0; font-size: 14px; }
   .tag { display:inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; margin-left: 6px; vertical-align: 1px; font-weight: 500; }
   @media print { .legend { position: static; } body { padding: 0; } }
+  .lang { text-align: right; font-size: 13px; margin: 0 0 8px; color: var(--muted); }
+  .lang a { color: #0969da; }
 </style>
 </head>
 <body>
 <div class="page">
+
+<p class="lang">Русский · <a href="en.html">English version</a></p>
 
 <h1>RAG по документам компании: схема решения</h1>
 <p class="lead">Ответы на вопросы по технической документации семейства из четырёх продуктов (PRODUCT-A, PRODUCT-B, PRODUCT-C, PRODUCT-D) с указанием документа и страницы. Модели работают локально в Ollama, документы лежат в S3 (MinIO). Основа кода: OpenDocuments (открытый проект, TypeScript, Node.js 20).</p>
