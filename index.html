@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG по технической документации: схема решения</title>
+<style>
+  :root {
+    --text: #1f2328; --muted: #59636e; --line: #c9d1d9; --bg: #ffffff; --card: #f6f8fa;
+    --gray-bg:#f1efe8; --gray-bd:#8c8a82; --gray-tx:#444441;
+    --teal-bg:#e1f5ee; --teal-bd:#1d9e75; --teal-tx:#085041;
+    --purple-bg:#eeedfe; --purple-bd:#7f77dd; --purple-tx:#3c3489;
+    --green-bg:#eaf3de; --green-bd:#639922; --green-tx:#27500a;
+    --amber-bg:#faeeda; --amber-bd:#ba7517; --amber-tx:#633806;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 20px 64px; background: var(--bg); color: var(--text);
+         font: 15px/1.55 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .page { max-width: 940px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 6px; font-weight: 600; }
+  h2 { font-size: 21px; margin: 48px 0 6px; font-weight: 600; }
+  h3 { font-size: 15px; margin: 0 0 6px; font-weight: 600; }
+  p.lead { color: var(--muted); margin: 0 0 18px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px 22px; padding: 14px 16px; border: 1px solid var(--line);
+            border-radius: 10px; background: var(--card); position: sticky; top: 8px; z-index: 5; }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+  .sw { width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid; display: inline-block; }
+  .sw.gray { background: var(--gray-bg); border-color: var(--gray-bd); }
+  .sw.teal { background: var(--teal-bg); border-color: var(--teal-bd); }
+  .sw.purple { background: var(--purple-bg); border-color: var(--purple-bd); }
+  .sw.green { background: var(--green-bg); border-color: var(--green-bd); }
+  .sw.amber { background: var(--amber-bg); border-color: var(--amber-bd); }
+  .box { border: 1.5px solid; border-radius: 10px; padding: 12px 16px; }
+  .box h3 { margin-bottom: 4px; }
+  .box ul { margin: 4px 0 0; padding-left: 18px; }
+  .box li { margin: 2px 0; }
+  .box .stack { margin-top: 8px; font-size: 12.5px; opacity: .85; }
+  .gray { background: var(--gray-bg); border-color: var(--gray-bd); color: var(--gray-tx); }
+  .teal { background: var(--teal-bg); border-color: var(--teal-bd); color: var(--teal-tx); }
+  .purple { background: var(--purple-bg); border-color: var(--purple-bd); color: var(--purple-tx); }
+  .green { background: var(--green-bg); border-color: var(--green-bd); color: var(--green-tx); }
+  .amber { background: var(--amber-bg); border-color: var(--amber-bd); color: var(--amber-tx); }
+  .flow { display: flex; flex-direction: column; gap: 0; margin-top: 16px; }
+  .arrow { text-align: center; color: var(--muted); font-size: 18px; line-height: 22px; height: 22px; }
+  .cols { display: grid; gap: 14px; }
+  .cols.c2 { grid-template-columns: 1fr 1fr; }
+  .cols.c3 { grid-template-columns: repeat(3, 1fr); }
+  .cols.c4 { grid-template-columns: repeat(4, 1fr); }
+  @media (max-width: 760px) { .cols.c2, .cols.c3, .cols.c4 { grid-template-columns: 1fr; } }
+  .group { border: 1.5px dashed var(--line); border-radius: 12px; padding: 12px; }
+  .group > .gtitle { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+  code { font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 4px; }
+  pre { margin: 8px 0 0; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 8px;
+        font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; color: var(--text); }
+  .note { margin-top: 14px; padding: 10px 14px; border-left: 4px solid var(--teal-bd); background: var(--card); border-radius: 0 8px 8px 0; font-size: 14px; }
+  .tag { display:inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; margin-left: 6px; vertical-align: 1px; font-weight: 500; }
+  @media print { .legend { position: static; } body { padding: 0; } }
+</style>
+</head>
+<body>
+<div class="page">
+
+<h1>RAG по документам компании: схема решения</h1>
+<p class="lead">Ответы на вопросы по технической документации семейства из четырёх продуктов (PRODUCT-A, PRODUCT-B, PRODUCT-C, PRODUCT-D) с указанием документа и страницы. Модели работают локально в Ollama, документы лежат в S3 (MinIO). Основа кода: OpenDocuments (открытый проект, TypeScript, Node.js 20).</p>
+
+<div class="legend" role="note" aria-label="Легенда цветов">
+  <span><i class="sw gray"></i>Данные и хранилища (S3, индексы, входы)</span>
+  <span><i class="sw teal"></i>Обычный код, без модели</span>
+  <span><i class="sw purple"></i>Шаг с языковой моделью (Ollama)</span>
+  <span><i class="sw green"></i>Результат шага или итог</span>
+  <span><i class="sw amber"></i>Сбой, ошибка</span>
+</div>
+
+<!-- ===================================================================== -->
+<h2>Схема 1. Путь вопроса пользователя</h2>
+<p class="lead">От вопроса в браузере до проверенного ответа со ссылкой на документ и страницу. Модели: <code>qwen2.5:14b</code> (план, переранжирование, ответ) и <code>bge-m3</code> (векторы).</p>
+
+<div class="flow">
+
+  <div class="box gray">
+    <h3>Вопрос пользователя</h3>
+    <ul>
+      <li>Текст на русском или английском из веб-интерфейса или через API.</li>
+      <li>Если это ответ на уточнение («PRODUCT-C»), берётся прошлый вопрос диалога.</li>
+    </ul>
+    <div class="stack">Стек: React + Vite (SPA), REST API на Hono (Node.js 20); также TypeScript SDK и MCP-сервер.</div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Приём вопроса: три шага обычного кода (ядро opendocuments-core, TypeScript)</p>
+    <div class="cols c2">
+      <div class="box teal">
+        <h3>Язык вопроса</h3>
+        <ul>
+          <li>Определяет код, а не модель.</li>
+          <li>Считаются слова: кириллица против обычных английских слов (3 буквы и больше).</li>
+          <li>Аббревиатуры и коды (SPI, DDR4, PRODUCT-A) не считаются; при ничьей — русский.</li>
+          <li>От языка зависят язык ответа и текст «ответ не найден».</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>Глоссарий продуктов</h3>
+        <ul>
+          <li>«Продукт А», «A1000», «Product-A» → официальное имя <code>PRODUCT-A</code>; то же для B, C, D.</li>
+          <li>Регистр, дефисы и пробелы не важны.</li>
+          <li>К запросу добавляется имя в скобках: «температура Продукт А (PRODUCT-A)».</li>
+          <li>То же имя передаётся в подсказку модели ответа.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="box teal" style="margin-top:14px">
+      <h3>Какие продукты названы в вопросе</h3>
+      <ul><li>Ищется официальное имя или любой псевдоним как целое слово; найденные продукты потом работают фильтром (чужие документы отбрасываются).</li></ul>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box purple">
+    <h3>План поиска <span class="tag">LLM</span></h3>
+    <ul>
+      <li>Один вызов <code>qwen2.5:14b</code>, temperature 0, до 200 токенов, ответ в JSON.</li>
+      <li>Модель пишет до 4 коротких запросов-ключевых слов: на английском и на русском (документы смешанные), термины переводятся по смыслу электроники («вывод» = pin / ball).</li>
+      <li>По запросу на каждую часть составного вопроса; для «что такое X» — «X overview general description»; для сравнения — по запросу на каждый объект.</li>
+      <li>Коды (PRODUCT-A, RST_ALL) не меняются. Результат плана кэшируется. Сбой модели → ищем только по вопросу.</li>
+    </ul>
+    <div class="stack">Итог: до 5 поисковых запросов (вопрос пользователя + до 4 запросов плана).</div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Гибридный поиск: каждый из до 5 запросов ищется независимо и параллельно</p>
+    <div class="cols c2">
+      <div class="box purple">
+        <h3>Поиск по смыслу <span class="tag">bge-m3</span></h3>
+        <ul>
+          <li>Вектор запроса считает <code>bge-m3</code> в Ollama; кэш по SHA-256 текста запроса.</li>
+          <li>LanceDB: 20 ближайших фрагментов, порог сходства 0.3 отсекает мусор.</li>
+          <li>Находит по смыслу, в том числе между русским и английским.</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>Поиск по словам</h3>
+        <ul>
+          <li>SQLite FTS5, ранжирование BM25, топ-20.</li>
+          <li>Слова связаны через OR (а не AND), стоп-слова выброшены.</li>
+          <li>Коды и имена (PRODUCT-A, RST_ALL) — точное совпадение; русские слова — по основе («температур»*).</li>
+        </ul>
+      </div>
+    </div>
+    <div class="cols c2" style="margin-top:14px">
+      <div class="box teal">
+        <h3>Слияние двух списков: RRF (k = 60)</h3>
+        <ul><li>Сравнивается место в каждом списке, а не оценка: оценки смысла и слов несопоставимы. У запроса остаются 30 лучших.</li></ul>
+      </div>
+      <div class="box teal">
+        <h3>Закрепление редких кодов</h3>
+        <ul><li>Если код из вопроса (RST_ALL, DSU) встречается в индексе не более 8 раз, эти фрагменты (до 4) ставятся первыми.</li></ul>
+      </div>
+    </div>
+    <div class="box teal" style="margin-top:14px">
+      <h3>Слияние результатов всех запросов</h3>
+      <ul>
+        <li>Сначала фильтр по названному продукту, затем RRF списков всех запросов.</li>
+        <li>Формулировка пользователя входит дважды и не уступает переводу или подзапросу.</li>
+        <li>По 3 лучших фрагмента каждого запроса идут дальше гарантированно. Итого до 30 + 3×N кандидатов, где N — число запросов.</li>
+      </ul>
+      <div class="stack">Стек: LanceDB (векторы), SQLite FTS5 (слова), Ollama bge-m3 (эмбеддинги).</div>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Определение продукта (обычный код). Продукт документа берётся из названия файла: «PRODUCT-C PG. Vol. 3 …» → PRODUCT-C; документы без продукта в названии (SDK) считаются общими.</p>
+    <div class="cols c2">
+      <div class="box teal">
+        <h3>Продукт назван</h3>
+        <ul><li>Документы других продуктов отбрасываются из всех списков.</li></ul>
+      </div>
+      <div class="box teal">
+        <h3>Продукт не назван: смотрим на редкие коды вопроса</h3>
+        <ul>
+          <li>Код (DSU, PVT, OHCI) есть только у одного продукта → выбран он.</li>
+          <li>Код есть у нескольких → спрашиваем только между ними.</li>
+          <li>Код нигде не найден (PRODUCT-Z) → не спрашиваем, ответом будет «не найдено».</li>
+          <li>Кодов нет, но в топ-5 два продукта, общего документа нет → уточняем.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="box gray" style="margin-top:14px">
+      <h3>Уточняющий вопрос пользователю</h3>
+      <ul><li>«Уточните, о каком продукте вопрос: PRODUCT-C или PRODUCT-B?» Ответ пользователя возвращается на вход как продолжение вопроса.</li></ul>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box purple">
+    <h3>Переранжирование <span class="tag">LLM</span></h3>
+    <ul>
+      <li>Каждый кандидат сжимается до выжимки в 240 символов: название документа, шапка таблицы и строки со словами вопроса.</li>
+      <li>Один вызов <code>qwen2.5:14b</code> видит все выжимки и возвращает JSON <code>{"relevant": [номера]}</code> — не более 6 самых нужных фрагментов.</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Сборка контекста для ответа (обычный код)</p>
+    <div class="cols c2">
+      <div class="box teal">
+        <h3>Соседние части таблицы</h3>
+        <ul><li>Длинные таблицы режутся на части. К выбранной части подтягиваются соседние части той же таблицы с той же страницы (лимит контекста около 7000 символов).</li></ul>
+      </div>
+      <div class="box teal">
+        <h3>Сбор строк для списков и адресов</h3>
+        <ul><li>Если вопрос просит перечислить значения или адресные регионы: берутся все фрагменты с редким словом вопроса, из них все подходящие строки таблиц (до 60) вместе с шапкой таблицы и страницей. К ним добавляются 3 обычных фрагмента.</li></ul>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box purple">
+    <h3>Ответ с цитатами <span class="tag">LLM</span></h3>
+    <ul>
+      <li><code>qwen2.5:14b</code>, формат JSON, контекст 8192 токена. Ответ: <code>{answer, evidence: [{chunk, quote}]}</code>.</li>
+      <li>Правила в подсказке: отвечать только по фрагментам, внешние знания запрещены; нет прямого ответа → null; каждое утверждение с дословной цитатой; язык ответа задан кодом; для списков — все значения.</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Проверка ответа (обычный код, без модели): ответ показывается только после проверок</p>
+    <div class="cols c3">
+      <div class="box teal">
+        <h3>1. Цитаты</h3>
+        <ul><li>Цитата дословно есть в указанном фрагменте (допуски: «…», лишнее слово, совпадение не ниже 85%; числа обязаны совпасть). Номер фрагмента уточняется по тексту.</li></ul>
+      </div>
+      <div class="box teal">
+        <h3>2. Числа и коды</h3>
+        <ul><li>Каждое число, адрес (0x4000_0000) и код ответа стоят в строке, откуда взята цитата. Числа внутри кодов (PKG-1521) не считаются.</li></ul>
+      </div>
+      <div class="box teal">
+        <h3>3. Язык и повтор</h3>
+        <ul><li>Язык ответа равен языку вопроса. При неудаче — одна повторная попытка с подсказкой, какие строки не подтверждены.</li></ul>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="cols c3">
+    <div class="box green">
+      <h3>Ответ</h3>
+      <ul><li>Документ и страница берутся из проверенных цитат. В кэш попадают только проверенные ответы.</li></ul>
+    </div>
+    <div class="box gray">
+      <h3>«В документах ответ не найден»</h3>
+      <ul><li>Нет подтверждения в документах. Для сравнений: «нет прямого сравнения X и Y».</li></ul>
+    </div>
+    <div class="box amber">
+      <h3>Сбой сервиса</h3>
+      <ul><li>Модель не ответила вовремя. Не выдаётся за «не найдено».</li></ul>
+    </div>
+  </div>
+</div>
+
+<!-- ===================================================================== -->
+<h2>Схема 2. Парсинг файлов и чанкинг: как система понимает продукт</h2>
+<p class="lead">Документы обрабатываются один раз и только при изменении. Сначала нормализатор (Python) приводит все форматы к одному, затем плагин <code>parser-normalized</code> (TypeScript) режет их на чанки и снабжает каждый названием документа и страницей.</p>
+
+<div class="flow">
+
+  <div class="box gray">
+    <h3>S3 (MinIO): папка <code>raw/</code> с исходными файлами</h3>
+    <ul>
+      <li>Форматы: <code>.pdf</code>, <code>.docx</code>, <code>.doc</code>, <code>.xlsx</code>, <code>.xls</code>, <code>.md</code>.</li>
+      <li>Название файла важно: в нём имя продукта («PRODUCT-C PG. Vol. 3. Interrupts v.0.76.pdf»).</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box teal">
+    <h3>Нормализатор: что делать с файлом</h3>
+    <ul>
+      <li>Сравнивает ETag файла в S3 с сохранённым в <code>.ndoc</code> и версией схемы: файл не менялся → пропуск.</li>
+      <li>Файлы, которых больше нет в <code>raw/</code>, удаляются и из <code>normalized/</code>.</li>
+      <li>Запуск вручную: <code>scripts/sync-documents.sh</code> (Python, отдельный процесс, не сервис).</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Конвертация по форматам</p>
+    <div class="cols c4">
+      <div class="box teal">
+        <h3>PDF</h3>
+        <ul>
+          <li>Docling: заголовки, текст, таблицы.</li>
+          <li>Страница = физическая страница PDF.</li>
+          <li>Таблица → Markdown, подпись, число строк и столбцов.</li>
+          <li>Колонтитулы страниц отбрасываются.</li>
+          <li>OCR по умолчанию выключен.</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>DOC, DOCX</h3>
+        <ul>
+          <li>LibreOffice без интерфейса → PDF (отдельный профиль, до 300 с).</li>
+          <li>Дальше как PDF: через Docling.</li>
+          <li>Страницы — страницы получившегося PDF.</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>XLSX, XLS</h3>
+        <ul>
+          <li>openpyxl / xlrd: лист = «страница» («Лист: имя»).</li>
+          <li>Пустые строки убираются; первая строка — шапка.</li>
+          <li>Блоки по 60 строк, шапка повторяется.</li>
+          <li>Листы-матрицы (bump, ball map, pin map) пропускаются.</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>MD</h3>
+        <ul>
+          <li>Делится по заголовкам # и ##: «страница» = «Раздел: имя».</li>
+          <li>Раздел длиннее 4000 символов режется по пустым строкам.</li>
+          <li>Строки с «|» собираются в таблицы.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box teal">
+    <h3>Единый формат <code>.ndoc</code> (JSON)</h3>
+    <ul>
+      <li><code>schema_version</code>, <code>title</code> (имя файла), <code>source</code> (ключ в S3, ETag, формат), <code>status</code>.</li>
+      <li><code>pages</code> → у каждой <code>page</code> (номер), <code>label</code> («стр. 12», «Лист: Pins»), <code>blocks</code>: <code>heading</code> (уровень), <code>text</code>, <code>table</code> (Markdown и подпись).</li>
+      <li>Статусы: <code>ok</code>; <code>needs_ocr</code> — в PDF/DOC/DOCX нет текста (скан); <code>empty</code>. Такие документы не индексируются: OCR в системе пока нет.</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box gray">
+    <h3>S3 (MinIO): папка <code>normalized/</code> — те же пути, к имени добавлено <code>.ndoc</code></h3>
+    <ul>
+      <li>Коннектор S3 забирает файлы; версией документа служит ETag: изменился файл → переиндексация только его.</li>
+      <li>Для <code>.ndoc</code> выбирается плагин <code>parser-normalized</code>.</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="group">
+    <p class="gtitle">Плагин parser-normalized (TypeScript): страница за страницей, блок за блоком. Стек заголовков сохраняется между страницами.</p>
+    <div class="cols c3">
+      <div class="box teal">
+        <h3>Заголовок</h3>
+        <ul>
+          <li>Закрывает накопленный текст в чанк.</li>
+          <li>Обновляет «хлебные крошки» разделов по уровню (глава &gt; раздел).</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>Таблица</h3>
+        <ul>
+          <li>Всегда отдельный чанк типа table, не смешивается с текстом.</li>
+          <li>Вид: «Документ: … | стр. N», «Таблица: подпись», затем Markdown.</li>
+          <li>Лишние пробелы выравнивания Docling убираются.</li>
+        </ul>
+      </div>
+      <div class="box teal">
+        <h3>Текст</h3>
+        <ul>
+          <li>Колонтитулы-версии («Версия 2.3.1», даты) выбрасываются.</li>
+          <li>Строка, оканчивающаяся на «:» (заголовок списка), начинает новый чанк, если накоплено больше 120 символов.</li>
+          <li>Чанк закрывается после 600 символов.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box green">
+    <h3>Что получает каждый чанк</h3>
+    <ul>
+      <li>Страница и метка страницы — из них потом строится ссылка в ответе.</li>
+      <li>Иерархия заголовков (куда в документе он относится).</li>
+      <li><b>Контекстный префикс</b> с названием документа, а значит и продукта: он нужен, потому что чанк вроде «Выбор источника питания: 5 В …» сам продукт не называет.</li>
+    </ul>
+    <pre>Пример чанка-таблицы, как он хранится и показывается модели ответа:
+  Документ: PRODUCT-C PG. Vol. 3. Interrupts v.0.76.pdf | стр. 44
+  Таблица: SPI interrupts
+  | ID | SPI ID | Source | ... |
+  |---|---|---|---|
+  | 487 | 455 | DSU | ... |
+
+Префикс (используется только для поиска, модель ответа его не видит):
+  Документ: PRODUCT-C PG. Vol. 3. Interrupts v.0.76.pdf | стр. 44 | Раздел: Interrupt map > SPI | Таблица: SPI interrupts</pre>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box teal">
+    <h3>Ядро: дополнительное деление слишком больших чанков</h3>
+    <ul>
+      <li>Таблица больше 400 токенов режется по строкам; шапка и разделитель повторяются в каждой части, так что строки всегда с заголовками столбцов.</li>
+      <li>Текстовые чанки уже короткие (до ~600 символов) и обычно не делятся.</li>
+      <li>Дополнительных вызовов модели при индексации нет: контекстное обогащение моделью выключено (экономит память на 16 ГБ).</li>
+    </ul>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="box purple">
+    <h3>Эмбеддинги <span class="tag">bge-m3</span></h3>
+    <ul><li>Вектор считается от «префикс + текст чанка»: поэтому поиск по смыслу «знает» документ и продукт.</li></ul>
+    <div class="stack">Стек: Ollama, модель bge-m3.</div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="cols c2">
+    <div class="box gray">
+      <h3>LanceDB</h3>
+      <ul><li>Вектор чанка и данные: документ, страница, тип (текст или таблица), иерархия заголовков, префикс.</li></ul>
+    </div>
+    <div class="box gray">
+      <h3>SQLite FTS5</h3>
+      <ul><li>Индексируется «текст + префикс»: поиск по словам тоже находит чанк по названию продукта и документа.</li></ul>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>Как система понимает продукт.</b> Продукт нигде не хранится отдельным полем: он зашит в название файла («PRODUCT-C …»). Название попадает в префикс каждого чанка (поиск по смыслу и по словам) и в источник ответа. При запросе продукт документа определяется по его названию через каталог (глоссарий): PRODUCT-A, PRODUCT-B, PRODUCT-C, PRODUCT-D. Поэтому для новых документов важно, чтобы имя продукта было в названии файла.
+  </div>
+</div>
+
+</div>
+</body>
+</html>
